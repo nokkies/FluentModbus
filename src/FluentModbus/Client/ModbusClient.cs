@@ -27,7 +27,7 @@ public abstract partial class ModbusClient
     /// <param name="unitIdentifier">The unit identifier.</param>
     /// <param name="functionCode">The function code.</param>
     /// <param name="extendFrame">An action to be called to extend the prepared Modbus frame with function code specific data.</param>
-    protected abstract Span<byte> TransceiveFrame(byte unitIdentifier, ModbusFunctionCode functionCode, Action<ExtendedBinaryWriter> extendFrame);
+    protected abstract Span<byte> TransceiveFrame(byte unitIdentifier, ModbusFunctionCode functionCode, Action<SpanWriter> extendFrame);
 
     internal void ProcessError(ModbusFunctionCode functionCode, ModbusExceptionCode exceptionCode)
     {
@@ -214,7 +214,7 @@ public abstract partial class ModbusClient
 
             writer.Write((byte)(quantity * 2));                                       // 12     Byte Count = Quantity of Registers * 2
 
-            writer.Write(dataset, 0, dataset.Length);
+            writer.Write(dataset);
         });
     }
 
@@ -422,7 +422,10 @@ public abstract partial class ModbusClient
             else
                 writer.Write(registerAddress);                                        // 08-09  Starting Address
 
-            writer.Write(value);                                                      // 10-11  Value
+            foreach (var b in value)
+            {
+                writer.Write(b);
+            }
         });
     }
 
@@ -463,7 +466,10 @@ public abstract partial class ModbusClient
 
             writer.Write((byte)byteCount);                                              // 12     Byte Count = Outputs
 
-            writer.Write(convertedData);
+            foreach (var b in convertedData)
+            {
+                writer.Write(b);
+            }
         });
     }
 
@@ -562,7 +568,10 @@ public abstract partial class ModbusClient
             
             writer.Write((byte)(writeQuantity * 2));                                // 16     Byte Count = Quantity to Write * 2
 
-            writer.Write(dataset, 0, dataset.Length);
+            foreach (var b in dataset)
+            {
+                writer.Write(b);
+            }
         });
 
         if (buffer.Length < readQuantity * 2 + 2)

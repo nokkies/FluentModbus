@@ -145,7 +145,7 @@ public partial class ModbusRtuClient : ModbusClient, IDisposable
     }
 
     ///<inheritdoc/>
-    protected override Span<byte> TransceiveFrame(byte unitIdentifier, ModbusFunctionCode functionCode, Action<ExtendedBinaryWriter> extendFrame)
+    protected override Span<byte> TransceiveFrame(byte unitIdentifier, ModbusFunctionCode functionCode, Action<SpanWriter> extendFrame)
     {
         // WARNING: IF YOU EDIT THIS METHOD, REFLECT ALL CHANGES ALSO IN TransceiveFrameAsync!
 
@@ -174,32 +174,31 @@ public partial class ModbusRtuClient : ModbusClient, IDisposable
             }
         }
 
-        _frameBuffer.Writer.Seek(0, SeekOrigin.Begin);
-        _frameBuffer.Writer.Write(unitIdentifier);                                      // 00     Unit Identifier
-        extendFrame(_frameBuffer.Writer);
-        frameLength = (int)_frameBuffer.Writer.BaseStream.Position;
+        var writer = new SpanWriter(_frameBuffer.Buffer.Span);
+        writer.Write(unitIdentifier);                                      // 00     Unit Identifier
+        extendFrame(writer);
+        frameLength = writer.Position;
 
         // add CRC
-        crc = ModbusUtils.CalculateCRC(_frameBuffer.Buffer.AsMemory()[..frameLength]);
-        _frameBuffer.Writer.Write(crc);
-        frameLength = (int)_frameBuffer.Writer.BaseStream.Position;
+        crc = ModbusUtils.CalculateCRC(_frameBuffer.Buffer.Slice(0, frameLength));
+        writer.Write(crc);
+        frameLength = writer.Position;
 
         // send request
-        _serialPort!.Value.Value.Write(_frameBuffer.Buffer, 0, frameLength);
+        _serialPort!.Value.Value.Write(_frameBuffer.Buffer.Slice(0, frameLength));
 
         // special case: broadcast (only for write commands)
         if (unitIdentifier == 0)
-            return _frameBuffer.Buffer.AsSpan(0, 0);
+            return _frameBuffer.Buffer.Span.Slice(0, 0);
 
         // wait for and process response
         frameLength = 0;
-        _frameBuffer.Reader.BaseStream.Seek(0, SeekOrigin.Begin);
 
         while (true)
         {
-            frameLength += _serialPort!.Value.Value.Read(_frameBuffer.Buffer, frameLength, _frameBuffer.Buffer.Length - frameLength);
+            frameLength += _serialPort!.Value.Value.Read(_frameBuffer.Buffer.Slice(frameLength));
 
-            if (ModbusUtils.DetectResponseFrame(unitIdentifier, _frameBuffer.Buffer.AsMemory()[..frameLength]))
+            if (ModbusUtils.DetectResponseFrame(unitIdentifier, _frameBuffer.Buffer.Slice(0, frameLength)))
             {
                 break;
             }
@@ -213,16 +212,17 @@ public partial class ModbusRtuClient : ModbusClient, IDisposable
             }
         }
 
-        _ = _frameBuffer.Reader.ReadByte();
-        rawFunctionCode = _frameBuffer.Reader.ReadByte();
+        var reader = new SpanReader(_frameBuffer.Buffer.Span);
+        _ = reader.ReadByte();
+        rawFunctionCode = reader.ReadByte();
 
         if (rawFunctionCode == (byte)ModbusFunctionCode.Error + (byte)functionCode)
-            ProcessError(functionCode, (ModbusExceptionCode)_frameBuffer.Buffer[2]);
+            ProcessError(functionCode, (ModbusExceptionCode)_frameBuffer.Buffer.Span[2]);
 
         else if (rawFunctionCode != (byte)functionCode)
             throw new ModbusException(ErrorMessage.ModbusClient_InvalidResponseFunctionCode);
 
-        return _frameBuffer.Buffer.AsSpan(1, frameLength - 3);
+        return _frameBuffer.Buffer.Span.Slice(1, frameLength - 3);
     }
 
     #endregion

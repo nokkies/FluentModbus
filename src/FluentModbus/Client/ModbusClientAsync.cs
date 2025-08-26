@@ -17,7 +17,7 @@ namespace FluentModbus
         /// <param name="functionCode">The function code.</param>
         /// <param name="extendFrame">An action to be called to extend the prepared Modbus frame with function code specific data.</param>
         /// <param name="cancellationToken">The token to monitor for cancellation requests. The default value is <see cref="CancellationToken.None"/>.</param>
-        protected abstract Task<Memory<byte>> TransceiveFrameAsync(byte unitIdentifier, ModbusFunctionCode functionCode, Action<ExtendedBinaryWriter> extendFrame, CancellationToken cancellationToken = default);
+        protected abstract Task<Memory<byte>> TransceiveFrameAsync(byte unitIdentifier, ModbusFunctionCode functionCode, Action<SpanWriter> extendFrame, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Reads the specified number of values of type <typeparamref name="T"/> from the holding registers.
@@ -33,8 +33,8 @@ namespace FluentModbus
             var startingAddress_converted = ConvertUshort(startingAddress);
             var count_converted = ConvertUshort(count);
 
-            var dataset = SpanExtensions.Cast<byte, T>(await 
-                ReadHoldingRegistersAsync(unitIdentifier_converted, startingAddress_converted, ConvertSize<T>(count_converted), cancellationToken).ConfigureAwait(false));
+            var dataset = MemoryMarshal.Cast<byte, T>((await
+                ReadHoldingRegistersAsync(unitIdentifier_converted, startingAddress_converted, ConvertSize<T>(count_converted), cancellationToken).ConfigureAwait(false)).Span);
 
             if (SwapBytes)
                 ModbusUtils.SwitchEndianness(dataset);
@@ -125,7 +125,7 @@ namespace FluentModbus
 
                 writer.Write((byte)(quantity * 2));                                       // 12     Byte Count = Quantity of Registers * 2
 
-                writer.Write(dataset, 0, dataset.Length);
+                writer.Write(dataset);
             }, cancellationToken).ConfigureAwait(false);
         }
 
@@ -213,8 +213,8 @@ namespace FluentModbus
             var startingAddress_converted = ConvertUshort(startingAddress);
             var count_converted = ConvertUshort(count);
 
-            var dataset = SpanExtensions.Cast<byte, T>(await 
-                ReadInputRegistersAsync(unitIdentifier_converted, startingAddress_converted, ConvertSize<T>(count_converted), cancellationToken).ConfigureAwait(false));
+            var dataset = MemoryMarshal.Cast<byte, T>((await
+                ReadInputRegistersAsync(unitIdentifier_converted, startingAddress_converted, ConvertSize<T>(count_converted), cancellationToken).ConfigureAwait(false)).Span);
 
             if (SwapBytes)
                 ModbusUtils.SwitchEndianness(dataset);
@@ -339,7 +339,7 @@ namespace FluentModbus
                 else
                     writer.Write(registerAddress);                                        // 08-09  Starting Address
 
-                writer.Write(value);                                                      // 10-11  Value
+                writer.Write(value);
             }, cancellationToken).ConfigureAwait(false);
         }
 
@@ -350,7 +350,7 @@ namespace FluentModbus
         /// <param name="startingAddress">The coil register start address for the write operation.</param>
         /// <param name="values">The values to write to the server.</param>
         /// <param name="cancellationToken">The token to monitor for cancellation requests. The default value is <see cref="CancellationToken.None"/>.</param>
-        public void WriteMultipleCoilsAsync(int unitIdentifier, int startingAddress, bool[] values, CancellationToken cancellationToken = default)
+        public async Task WriteMultipleCoilsAsync(int unitIdentifier, int startingAddress, bool[] values, CancellationToken cancellationToken = default)
         {
             var unitIdentifier_converted = ConvertUnitIdentifier(unitIdentifier);
             var startingAddress_converted = ConvertUshort(startingAddress);
@@ -361,7 +361,7 @@ namespace FluentModbus
             new BitArray(values)
                 .CopyTo(convertedData, 0);
 
-            TransceiveFrameAsync(unitIdentifier_converted, ModbusFunctionCode.WriteMultipleCoils, writer =>
+            await TransceiveFrameAsync(unitIdentifier_converted, ModbusFunctionCode.WriteMultipleCoils, writer =>
             {
                 writer.Write((byte)ModbusFunctionCode.WriteMultipleCoils);                  // 07     Function Code
 
@@ -380,7 +380,7 @@ namespace FluentModbus
                 writer.Write((byte)byteCount);                                              // 12     Byte Count = Outputs
 
                 writer.Write(convertedData);
-            }, cancellationToken);
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -435,7 +435,7 @@ namespace FluentModbus
             var readQuantity = ConvertSize<TRead>(readCount_converted);
             var byteData = MemoryMarshal.Cast<TWrite, byte>(dataset).ToArray();
 
-            var dataset2 = SpanExtensions.Cast<byte, TRead>(await ReadWriteMultipleRegistersAsync(unitIdentifier_converted, readStartingAddress_converted, readQuantity, writeStartingAddress_converted, byteData, cancellationToken).ConfigureAwait(false));
+            var dataset2 = MemoryMarshal.Cast<byte, TRead>((await ReadWriteMultipleRegistersAsync(unitIdentifier_converted, readStartingAddress_converted, readQuantity, writeStartingAddress_converted, byteData, cancellationToken).ConfigureAwait(false)).Span);
 
             if (SwapBytes)
                 ModbusUtils.SwitchEndianness(dataset2);
@@ -480,7 +480,7 @@ namespace FluentModbus
                 
                 writer.Write((byte)(writeQuantity * 2));                                // 16     Byte Count = Quantity to Write * 2
 
-                writer.Write(dataset, 0, dataset.Length);
+                writer.Write(dataset);
             }, cancellationToken).ConfigureAwait(false);
 
             if (buffer.Length < readQuantity * 2 + 2)
