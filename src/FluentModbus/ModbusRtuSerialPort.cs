@@ -70,6 +70,22 @@ public class ModbusRtuSerialPort : IModbusRtuSerialPort
         return _serialPort.Read(buffer, offset, count);
     }
 
+    /// <inheritdoc />
+    public int Read(Memory<byte> buffer)
+    {
+        if (MemoryMarshal.TryGetArray<byte>(buffer, out var segment))
+        {
+            return Read(segment.Array, segment.Offset, segment.Count);
+        }
+        else
+        {
+            var array = buffer.ToArray();
+            var result = Read(array, 0, array.Length);
+            array.CopyTo(buffer);
+            return result;
+        }
+    }
+
     /// <summary>
     /// Asynchronously reads from the <see cref="SerialPort"/> input buffer.
     /// </summary>
@@ -113,6 +129,38 @@ public class ModbusRtuSerialPort : IModbusRtuSerialPort
         }
     }
 
+    /// <inheritdoc />
+    public async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken)
+    {
+        using var timeoutCts = new CancellationTokenSource(_serialPort.ReadTimeout);
+
+        /* _serialPort.DiscardInBuffer is essential here to cancel the operation */
+        using (timeoutCts.Token.Register(() =>
+        {
+            if (IsOpen)
+                _serialPort.DiscardInBuffer();
+        }))
+        using (cancellationToken.Register(() => timeoutCts.Cancel()))
+        {
+            try
+            {
+                return await _serialPort.BaseStream.ReadAsync(buffer, timeoutCts.Token);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
+            {
+                throw new TimeoutException("The asynchronous read operation timed out.");
+            }
+            catch (IOException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException("The asynchronous read operation timed out.");
+            }
+        }
+    }
+
     /// <summary>
     /// Writes data to the serial port output buffer.
     /// </summary>
@@ -122,6 +170,20 @@ public class ModbusRtuSerialPort : IModbusRtuSerialPort
     public void Write(byte[] buffer, int offset, int count)
     {
         _serialPort.Write(buffer, offset, count);
+    }
+
+    /// <inheritdoc />
+    public void Write(ReadOnlyMemory<byte> buffer)
+    {
+        if (MemoryMarshal.TryGetArray<byte>(buffer, out var segment))
+        {
+            Write(segment.Array, segment.Offset, segment.Count);
+        }
+        else
+        {
+            var array = buffer.ToArray();
+            Write(array, 0, array.Length);
+        }
     }
 
     /// <summary>
@@ -155,6 +217,34 @@ public class ModbusRtuSerialPort : IModbusRtuSerialPort
                 throw new TimeoutException("The asynchronous write operation timed out.");
             }
             catch (IOException) when (timeoutCts.IsCancellationRequested && !token.IsCancellationRequested)
+            {
+                throw new TimeoutException("The asynchronous write operation timed out.");
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken)
+    {
+        using var timeoutCts = new CancellationTokenSource(_serialPort.WriteTimeout);
+
+        /* _serialPort.DiscardInBuffer is essential here to cancel the operation */
+        using (timeoutCts.Token.Register(() => _serialPort.DiscardOutBuffer()))
+        using (cancellationToken.Register(() => timeoutCts.Cancel()))
+        {
+            try
+            {
+                await _serialPort.BaseStream.WriteAsync(buffer, timeoutCts.Token);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
+            {
+                throw new TimeoutException("The asynchronous write operation timed out.");
+            }
+            catch (IOException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 throw new TimeoutException("The asynchronous write operation timed out.");
             }

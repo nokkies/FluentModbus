@@ -4,30 +4,15 @@ namespace FluentModbus;
 
 internal class ModbusFrameBuffer : IDisposable
 {
-    #region Constructors
+    private IMemoryOwner<byte> _memoryOwner;
+    private bool _disposedValue = false;
 
     public ModbusFrameBuffer(int size)
     {
-        Buffer = ArrayPool<byte>.Shared.Rent(size);
-
-        Writer = new ExtendedBinaryWriter(new MemoryStream(Buffer));
-        Reader = new ExtendedBinaryReader(new MemoryStream(Buffer));
+        _memoryOwner = MemoryPool<byte>.Shared.Rent(size);
     }
 
-    #endregion
-
-    #region Properties
-
-    public byte[] Buffer { get; }
-
-    public ExtendedBinaryWriter Writer { get; }
-    public ExtendedBinaryReader Reader { get; }
-
-    #endregion
-
-    #region IDisposable Support
-
-    private bool _disposedValue = false;
+    public Memory<byte> Buffer => _memoryOwner.Memory;
 
     protected virtual void Dispose(bool disposing)
     {
@@ -35,10 +20,7 @@ internal class ModbusFrameBuffer : IDisposable
         {
             if (disposing)
             {
-                Writer.Dispose();
-                Reader.Dispose();
-
-                ArrayPool<byte>.Shared.Return(Buffer);
+                _memoryOwner.Dispose();
             }
 
             _disposedValue = true;
@@ -48,7 +30,6 @@ internal class ModbusFrameBuffer : IDisposable
     public void Dispose()
     {
         Dispose(true);
+        GC.SuppressFinalize(this);
     }
-
-    #endregion
 }

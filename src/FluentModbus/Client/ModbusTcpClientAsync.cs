@@ -6,7 +6,7 @@ namespace FluentModbus
 	public partial class ModbusTcpClient
 	{
 		///<inheritdoc/>
-        protected override async Task<Memory<byte>> TransceiveFrameAsync(byte unitIdentifier, ModbusFunctionCode functionCode, Action<ExtendedBinaryWriter> extendFrame, CancellationToken cancellationToken = default)
+        protected override async Task<Memory<byte>> TransceiveFrameAsync(byte unitIdentifier, ModbusFunctionCode functionCode, Action<SpanWriter> extendFrame, CancellationToken cancellationToken = default)
         {
             // WARNING: IF YOU EDIT THIS METHOD, REFLECT ALL CHANGES ALSO IN TransceiveFrameAsync!
 
@@ -20,44 +20,37 @@ namespace FluentModbus
 
             bool isParsed;
 
-            ModbusFrameBuffer frameBuffer;
-            ExtendedBinaryWriter writer;
-            ExtendedBinaryReader reader;
-
             bytesFollowing = 0;
-            frameBuffer = _frameBuffer;
-            writer = _frameBuffer.Writer;
-            reader = _frameBuffer.Reader;
 
             // build request
-            writer.Seek(7, SeekOrigin.Begin);
+            var writer = new SpanWriter(_frameBuffer.Buffer.Span);
+            writer.Seek(7);
             extendFrame(writer);
-            frameLength = (int)writer.BaseStream.Position;
+            frameLength = writer.Position;
 
-            writer.Seek(0, SeekOrigin.Begin);
+            writer.Seek(0);
 
             if (BitConverter.IsLittleEndian)
             {
-                writer.WriteReverse(GetTransactionIdentifier());          // 00-01  Transaction Identifier
-                writer.WriteReverse((ushort)0);                                // 02-03  Protocol Identifier
-                writer.WriteReverse((ushort)(frameLength - 6));                // 04-05  Length
+                writer.WriteReverse(GetTransactionIdentifier());                // 00-01  Transaction Identifier
+                writer.WriteReverse((ushort)0);                                 // 02-03  Protocol Identifier
+                writer.WriteReverse((ushort)(frameLength - 6));                 // 04-05  Length
             }
             else
             {
-                writer.Write(GetTransactionIdentifier());                 // 00-01  Transaction Identifier
-                writer.Write((ushort)0);                                       // 02-03  Protocol Identifier
-                writer.Write((ushort)(frameLength - 6));                       // 04-05  Length
+                writer.Write(GetTransactionIdentifier());                       // 00-01  Transaction Identifier
+                writer.Write((ushort)0);                                        // 02-03  Protocol Identifier
+                writer.Write((ushort)(frameLength - 6));                        // 04-05  Length
             }
             
-            writer.Write(unitIdentifier);                                      // 06     Unit Identifier
+            writer.Write(unitIdentifier);                                       // 06     Unit Identifier
 
             // send request
-            await _networkStream.WriteAsync(frameBuffer.Buffer, 0, frameLength, cancellationToken).ConfigureAwait(false);
+            await _networkStream.WriteAsync(_frameBuffer.Buffer.Slice(0, frameLength), cancellationToken).ConfigureAwait(false);
 
             // wait for and process response
             frameLength = 0;
             isParsed = false;
-            reader.BaseStream.Seek(0, SeekOrigin.Begin);
 
             while (true)
             {
@@ -70,7 +63,7 @@ namespace FluentModbus
                 {
                     try
                     {
-                        partialLength = await _networkStream.ReadAsync(frameBuffer.Buffer, frameLength, frameBuffer.Buffer.Length - frameLength, cancellationToken).ConfigureAwait(false);
+                        partialLength = await _networkStream.ReadAsync(_frameBuffer.Buffer.Slice(frameLength), cancellationToken).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
@@ -104,6 +97,8 @@ namespace FluentModbus
                 {
                     if (!isParsed) // read MBAP header only once
                     {
+                        var reader = new SpanReader(_frameBuffer.Buffer.Span);
+
                         // read MBAP header
                         _ = reader.ReadUInt16Reverse();                                     // 00-01  Transaction Identifier
                         protocolIdentifier = reader.ReadUInt16Reverse();                    // 02-03  Protocol Identifier               
@@ -122,15 +117,17 @@ namespace FluentModbus
                 }
             }
 
-            rawFunctionCode = reader.ReadByte();
+            var finalReader = new SpanReader(_frameBuffer.Buffer.Span);
+            finalReader.Seek(7);
+            rawFunctionCode = finalReader.ReadByte();
 
             if (rawFunctionCode == (byte)ModbusFunctionCode.Error + (byte)functionCode)
-                ProcessError(functionCode, (ModbusExceptionCode)frameBuffer.Buffer[8]);
+                ProcessError(functionCode, (ModbusExceptionCode)_frameBuffer.Buffer.Span[8]);
 
             else if (rawFunctionCode != (byte)functionCode)
                 throw new ModbusException(ErrorMessage.ModbusClient_InvalidResponseFunctionCode);
 
-            return frameBuffer.Buffer.AsMemory(7, frameLength - 7);
+            return _frameBuffer.Buffer.Slice(7, frameLength - 7);
         }	
 	}
 }

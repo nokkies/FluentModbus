@@ -17,6 +17,13 @@ public interface IModbusRtuSerialPort
     int Read(byte[] buffer, int offset, int count);
 
     /// <summary>
+    /// Reads from the serial port input buffer and writes the bytes into a memory block.
+    /// </summary>
+    /// <param name="buffer">The memory block to write the input to.</param>
+    /// <returns>The number of bytes read.</returns>
+    int Read(Memory<byte> buffer);
+
+    /// <summary>
     /// Asynchronously reads a number of bytes from the serial port input buffer and writes those bytes into a byte array at the specified offset.
     /// </summary>
     /// <param name="buffer">The byte array to write the input to.</param>
@@ -27,12 +34,26 @@ public interface IModbusRtuSerialPort
     Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token);
 
     /// <summary>
+    /// Asynchronously reads from the serial port input buffer and writes the bytes into a memory block.
+    /// </summary>
+    /// <param name="buffer">The memory block to write the input to.</param>
+    /// <param name="cancellationToken">A token to cancel the current operation.</param>
+    /// <returns>The number of bytes read.</returns>
+    ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Writes a specified number of bytes to the serial port using data from a buffer.
     /// </summary>
     /// <param name="buffer">The byte array that contains the data to write to the port.</param>
     /// <param name="offset">The zero-based byte offset in the <paramref name="buffer"/> parameter at which to begin copying bytes to the port.</param>
     /// <param name="count">The number of bytes to write.</param>
     void Write(byte[] buffer, int offset, int count);
+
+    /// <summary>
+    /// Writes the provided data to the serial port.
+    /// </summary>
+    /// <param name="buffer">The data to write to the port.</param>
+    void Write(ReadOnlyMemory<byte> buffer);
 
     /// <summary>
     /// Asynchronously writes a specified number of bytes to the serial port using data from a buffer.
@@ -42,6 +63,14 @@ public interface IModbusRtuSerialPort
     /// <param name="count">The number of bytes to write.</param>
     /// <param name="token">A token to cancel the current operation.</param>
     Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token);
+
+    /// <summary>
+    //
+    /// Asynchronously writes the provided data to the serial port.
+    /// </summary>
+    /// <param name="buffer">The data to write to the port.</param>
+    /// <param name="cancellationToken">A token to cancel the current operation.</param>
+    ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken);
 
     /// <summary>
     /// Opens a new serial port connection.

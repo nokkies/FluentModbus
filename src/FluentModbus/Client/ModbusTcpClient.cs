@@ -202,7 +202,7 @@ public partial class ModbusTcpClient : ModbusClient, IDisposable
     }
 
     ///<inheritdoc/>
-    protected override Span<byte> TransceiveFrame(byte unitIdentifier, ModbusFunctionCode functionCode, Action<ExtendedBinaryWriter> extendFrame)
+    protected override Span<byte> TransceiveFrame(byte unitIdentifier, ModbusFunctionCode functionCode, Action<SpanWriter> extendFrame)
     {
         // WARNING: IF YOU EDIT THIS METHOD, REFLECT ALL CHANGES ALSO IN TransceiveFrameAsync!
 
@@ -216,21 +216,15 @@ public partial class ModbusTcpClient : ModbusClient, IDisposable
 
         bool isParsed;
 
-        ModbusFrameBuffer frameBuffer;
-        ExtendedBinaryWriter writer;
-        ExtendedBinaryReader reader;
-
         bytesFollowing = 0;
-        frameBuffer = _frameBuffer;
-        writer = _frameBuffer.Writer;
-        reader = _frameBuffer.Reader;
 
         // build request
-        writer.Seek(7, SeekOrigin.Begin);
+        var writer = new SpanWriter(_frameBuffer.Buffer.Span);
+        writer.Seek(7);
         extendFrame(writer);
-        frameLength = (int)writer.BaseStream.Position;
+        frameLength = writer.Position;
 
-        writer.Seek(0, SeekOrigin.Begin);
+        writer.Seek(0);
 
         if (BitConverter.IsLittleEndian)
         {
@@ -248,12 +242,11 @@ public partial class ModbusTcpClient : ModbusClient, IDisposable
         writer.Write(unitIdentifier);                                       // 06     Unit Identifier
 
         // send request
-        _networkStream.Write(frameBuffer.Buffer, 0, frameLength);
+        _networkStream.Write(_frameBuffer.Buffer.Span.Slice(0, frameLength));
 
         // wait for and process response
         frameLength = 0;
         isParsed = false;
-        reader.BaseStream.Seek(0, SeekOrigin.Begin);
 
         while (true)
         {
@@ -266,7 +259,7 @@ public partial class ModbusTcpClient : ModbusClient, IDisposable
             // ASYNC-ONLY: {
             // ASYNC-ONLY:     try
             // ASYNC-ONLY:     {
-                    partialLength = _networkStream.Read(frameBuffer.Buffer, frameLength, frameBuffer.Buffer.Length - frameLength);
+                    partialLength = _networkStream.Read(_frameBuffer.Buffer.Span.Slice(frameLength));
             // ASYNC-ONLY:     }
             // ASYNC-ONLY:     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             // ASYNC-ONLY:     {
@@ -300,6 +293,8 @@ public partial class ModbusTcpClient : ModbusClient, IDisposable
             {
                 if (!isParsed) // read MBAP header only once
                 {
+                    var reader = new SpanReader(_frameBuffer.Buffer.Span);
+
                     // read MBAP header
                     _ = reader.ReadUInt16Reverse();                                     // 00-01  Transaction Identifier
                     protocolIdentifier = reader.ReadUInt16Reverse();                    // 02-03  Protocol Identifier               
@@ -318,15 +313,17 @@ public partial class ModbusTcpClient : ModbusClient, IDisposable
             }
         }
 
-        rawFunctionCode = reader.ReadByte();
+        var finalReader = new SpanReader(_frameBuffer.Buffer.Span);
+        finalReader.Seek(7);
+        rawFunctionCode = finalReader.ReadByte();
 
         if (rawFunctionCode == (byte)ModbusFunctionCode.Error + (byte)functionCode)
-            ProcessError(functionCode, (ModbusExceptionCode)frameBuffer.Buffer[8]);
+            ProcessError(functionCode, (ModbusExceptionCode)_frameBuffer.Buffer.Span[8]);
 
         else if (rawFunctionCode != (byte)functionCode)
             throw new ModbusException(ErrorMessage.ModbusClient_InvalidResponseFunctionCode);
 
-        return frameBuffer.Buffer.AsSpan(7, frameLength - 7);
+        return _frameBuffer.Buffer.Span.Slice(7, frameLength - 7);
     }
 
     private ushort GetTransactionIdentifier()
